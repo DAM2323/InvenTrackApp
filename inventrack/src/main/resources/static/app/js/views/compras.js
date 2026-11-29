@@ -5,9 +5,8 @@ import { state, sucursalNombre } from '../state.js';
 import { $, $$, escape, number, money, icon, empty, head, toast, openModal } from '../ui.js';
 
 // Estados reales de una orden en el backend (CHECK de Ordenes_compra): Pendiente y Recibida.
-// «Anulada» NO existe en el backend: es una marca solo de esta pantalla (ver más abajo).
-const ESTADOS = [['Todas', 'Todas'], ['Pendiente', 'Pendientes'], ['Recibida', 'Recibidas'], ['Anulada', 'Anuladas']];
-const PILL = { Pendiente: 'pill warn', Recibida: 'pill good', Anulada: 'pill cp-no' };
+const ESTADOS = [['Todas', 'Todas'], ['Pendiente', 'Pendientes'], ['Recibida', 'Recibidas']];
+const PILL = { Pendiente: 'pill warn', Recibida: 'pill good' };
 let filtro = 'Todas';
 
 const fecha = valor => valor ? new Date(valor).toLocaleDateString('es-PE', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/\./g, '') : '';
@@ -39,12 +38,6 @@ async function detallesRecibidas(ordenes) {
     return porOrden;
   } catch { return {}; } // si falla, la pantalla sigue funcionando sin ese detalle
 }
-
-// El backend no tiene endpoint ni estado para anular una orden. Para que el encargado pueda apartar una orden
-// registrada por error, la marcamos como «Anulada» solo en este navegador (no cambia nada en el sistema ni en el stock).
-const CLAVE_ANULADAS = 'inventrack-compras-anuladas';
-const leerAnuladas = () => { try { return JSON.parse(localStorage.getItem(CLAVE_ANULADAS)) || []; } catch { return []; } };
-const guardarAnuladas = ids => { try { localStorage.setItem(CLAVE_ANULADAS, JSON.stringify(ids)); } catch { /* sin storage */ } };
 
 // Estilos propios de esta pantalla (se inyectan una sola vez; usan las variables de app.css).
 function estilos() {
@@ -92,10 +85,6 @@ function estilos() {
   .cp-row .cp-fields .quantity-field input{width:100%;flex:none}
   .cp-row .cp-fields .quantity-field input[readonly]{background:#f4f2e9;color:var(--muted);cursor:not-allowed;border-style:dashed}
   .cp-help{font-size:12px;color:var(--muted);margin:0 0 8px}
-  .pill.cp-no{color:#b9414a;background:#fdecec}
-  .cp-card.anulada{background:#fcfbf8}
-  .cp-card.anulada .cp-prov i{background:#fdecec;color:#b9414a}
-  .cp-steps li.no{color:#b9414a}.cp-steps li.no small{color:#b9414a}
   .cp-steps li.no:before{background:#d9777f}.cp-steps li.no:after{background:#d9777f}
   .cp-items{border:1px solid var(--line);border-radius:14px;background:#faf8f1;padding:2px 14px}
   .cp-items-t{display:flex;justify-content:space-between;gap:10px;padding:11px 0 6px;font-size:10px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
@@ -104,8 +93,6 @@ function estilos() {
   .cp-item b{white-space:nowrap;font-size:14px}
   .cp-sin{margin:0;font-size:12px;color:var(--muted);padding:2px 2px 0}
   .cp-actions{display:flex;gap:10px;align-items:center}
-  .cp-aviso{display:flex;gap:10px;align-items:flex-start;background:#fff6e4;border:1px solid #f2e4c5;color:#916722;border-radius:14px;padding:12px 14px;font-size:13px;line-height:1.5}
-  .btn.cp-anular{background:#fff0f0;color:#b9414a;box-shadow:none;border:1px solid #f3d3d5}
   @media(max-width:640px){
     .cp-kpis{gap:8px}
     .cp-kpi{padding:12px;flex-direction:column;align-items:flex-start;gap:8px}
@@ -128,29 +115,25 @@ async function refrescar(view) {
 export async function render(view) {
   estilos();
   // Se piden todas las órdenes de la sucursal (para los contadores) y, si hay un chip activo, se vuelve a pedir con &estado=.
-  const anuladas = leerAnuladas();
   let porOrden = {}; // detalle de las órdenes Recibidas (se pide más abajo)
-  // Estado que ve el usuario: una Pendiente marcada como anulada en esta pantalla se muestra «Anulada».
   const guardados = leerDetalles();
   const conEstado = o => ({
     ...o,
-    ui: o.estado === 'Pendiente' && anuladas.includes(o.id) ? 'Anulada' : o.estado,
     detalle: (o.estado === 'Recibida' && porOrden[o.id]) || guardados[o.id] || null
   });
-  const estadoApi = filtro === 'Anulada' ? 'Pendiente' : filtro; // las anuladas siguen Pendientes en el backend
   const [listaTodas, listaFiltro] = await Promise.all([
     api('/orden-compra/listar', { params: { idSucursal: state.sucursalId } }),
-    filtro === 'Todas' ? null : api('/orden-compra/listar', { params: { idSucursal: state.sucursalId, estado: estadoApi } })
+    filtro === 'Todas' ? null : api('/orden-compra/listar', { params: { idSucursal: state.sucursalId, estado: filtro } })
   ]);
   porOrden = await detallesRecibidas(listaTodas);
   const todas = listaTodas.map(conEstado);
-  const pendientes = todas.filter(o => o.ui === 'Pendiente');
+  const pendientes = todas.filter(o => o.estado === 'Pendiente');
   const montoPendiente = pendientes.reduce((suma, o) => suma + Number(o.total || 0), 0);
-  const cuenta = e => e === 'Todas' ? todas.length : todas.filter(o => o.ui === e).length;
+  const cuenta = e => e === 'Todas' ? todas.length : todas.filter(o => o.estado === e).length;
 
-  const visibles = (listaFiltro ? listaFiltro.map(conEstado).filter(o => o.ui === filtro) : todas).sort((a, b) => b.id - a.id);
-  const urgentes = visibles.filter(o => o.ui === 'Pendiente');
-  const resto = visibles.filter(o => o.ui !== 'Pendiente');
+  const visibles = (listaFiltro ? listaFiltro.map(conEstado) : todas).sort((a, b) => b.id - a.id);
+  const urgentes = visibles.filter(o => o.estado === 'Pendiente');
+  const resto = visibles.filter(o => o.estado !== 'Pendiente');
 
   view.innerHTML =
     head('Compras', `${escape(sucursalNombre())} · Reponer mercadería con órdenes de compra.`,
@@ -164,18 +147,12 @@ export async function render(view) {
     (urgentes.length ? `<div class="cp-sec">Requieren tu acción <b>${urgentes.length}</b></div>${urgentes.map(o => tarjeta(o, true)).join('')}` : '') +
     (resto.length ? `<div class="cp-sec">${urgentes.length ? 'Otras órdenes' : 'Historial'} <b>${resto.length}</b></div>${resto.map(o => tarjeta(o, false)).join('')}` : '') +
     (!visibles.length ? empty('Sin órdenes de compra',
-      filtro === 'Todas' ? 'Esta sucursal aún no tiene órdenes. Crea la primera con «Nueva orden».' : `No hay órdenes ${{ Pendiente: 'pendientes', Recibida: 'recibidas', Anulada: 'anuladas' }[filtro]} en esta sucursal.`, 'file') : '');
+      filtro === 'Todas' ? 'Esta sucursal aún no tiene órdenes. Crea la primera con «Nueva orden».' : `No hay órdenes ${{ Pendiente: 'pendientes', Recibida: 'recibidas' }[filtro]} en esta sucursal.`, 'file') : '');
 
   $('#nueva-orden').onclick = () => modalNueva(view);
   $$('[data-estado]', view).forEach(b => b.onclick = () => { filtro = b.dataset.estado; refrescar(view); });
   $$('[data-kpi]', view).forEach(b => b.onclick = () => { filtro = b.dataset.kpi; refrescar(view); });
   $$('[data-recibir]', view).forEach(b => b.onclick = () => confirmarRecibo(view, todas.find(o => o.id === Number(b.dataset.recibir))));
-  $$('[data-anular]', view).forEach(b => b.onclick = () => confirmarAnulacion(view, todas.find(o => o.id === Number(b.dataset.anular))));
-  $$('[data-deshacer]', view).forEach(b => b.onclick = () => {
-    guardarAnuladas(leerAnuladas().filter(id => id !== Number(b.dataset.deshacer)));
-    toast('Listo: la orden vuelve a estar pendiente de recibir.');
-    refrescar(view);
-  });
 }
 
 // Lista de lo que se pidió: producto y cantidad (el precio ya se ve en el total de la orden).
@@ -185,18 +162,17 @@ function bloqueProductos(lineas) {
 }
 
 function tarjeta(o, urgente) {
-  const pendiente = o.ui === 'Pendiente';
-  const recibida = o.ui === 'Recibida';
-  const anulada = o.ui === 'Anulada';
+  const pendiente = o.estado === 'Pendiente';
+  const recibida = o.estado === 'Recibida';
   const paso = (clase, nombre, detalle) => `<li class="${clase}">${nombre}<small>${detalle}</small></li>`;
-  const segundo = recibida ? paso('ok', 'Recibida', 'Stock actualizado') : anulada ? paso('no', 'Anulada', 'No se recibió') : paso('', 'Recibida', 'Esperando la mercadería');
+  const segundo = recibida ? paso('ok', 'Recibida', 'Stock actualizado') : paso('', 'Recibida', 'Esperando la mercadería');
   const acciones = pendiente
-    ? `<div class="cp-actions"><button class="btn cp-anular" data-anular="${o.id}" type="button">${icon('x')} Anular</button><button class="btn" data-recibir="${o.id}" type="button">${icon('check')} Recibir mercadería</button></div>`
-    : anulada ? `<div class="cp-actions"><button class="btn secondary" data-deshacer="${o.id}" type="button">Volver a pendiente</button></div>` : '';
-  return `<article class="cp-card ${urgente ? 'accion' : ''} ${anulada ? 'anulada' : ''}">
+    ? `<div class="cp-actions"><button class="btn" data-recibir="${o.id}" type="button">${icon('check')} Recibir mercadería</button></div>`
+    : '';
+  return `<article class="cp-card ${urgente ? 'accion' : ''}">
     <div class="cp-top">
       <div class="cp-prov"><i>${icon('box')}</i><div><b>${escape(o.proveedor?.nombre)}</b><small>Orden #${o.id} · ${fecha(o.fechaCompra)}</small></div></div>
-      <span class="${PILL[o.ui] || 'pill'}">${escape(o.ui)}</span>
+      <span class="${PILL[o.estado] || 'pill'}">${escape(o.estado)}</span>
     </div>
     <ol class="cp-steps">${paso('ok', 'Registrada', fecha(o.fechaCompra))}${segundo}</ol>
     ${bloqueProductos(o.detalle)}
@@ -206,21 +182,6 @@ function tarjeta(o, urgente) {
       ${acciones}
     </div>
   </article>`;
-}
-
-function confirmarAnulacion(view, o) {
-  if (!o) return;
-  openModal('Anular orden', `Orden #${o.id} · ${o.proveedor?.nombre} · ${money(o.total)}`,
-    `<div class="cp-confirm"><p>Usa esta opción si la orden se registró por error (por ejemplo, te equivocaste de proveedor o de producto). No se sumará nada al stock.</p>
-     <div class="cp-aviso">${icon('shield')}<span><b>Importante:</b> el sistema todavía no guarda anulaciones. Esta marca solo se ve en este navegador; en el sistema la orden seguirá como Pendiente. Puedes deshacerla con «Volver a pendiente».</span></div></div>`,
-    `<div class="cp-confirm"><div class="btns"><button class="btn secondary" id="cancelar" type="button">Cancelar</button><button class="btn cp-anular" id="confirmar" type="button">${icon('x')} Sí, anular</button></div></div>`);
-  $('#cancelar').onclick = () => $('#modal').close();
-  $('#confirmar').onclick = async () => {
-    guardarAnuladas([...new Set([...leerAnuladas(), o.id])]);
-    $('#modal').close();
-    toast(`Orden #${o.id} marcada como anulada en esta pantalla. El stock no cambió.`);
-    await refrescar(view);
-  };
 }
 
 function confirmarRecibo(view, o) {
